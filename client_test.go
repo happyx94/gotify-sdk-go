@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -129,6 +130,42 @@ func TestMissingCredentials(t *testing.T) {
 	}
 	if err := c.ElevateClient(ctx, 1, 500*time.Millisecond); err == nil {
 		t.Error("sub-second elevation should fail")
+	}
+}
+
+func TestLogout(t *testing.T) {
+	const token = "C-test-token"
+	var called atomic.Bool
+	c, _ := newTest(t, func(w http.ResponseWriter, r *http.Request) {
+		called.Store(true)
+		if r.Method != http.MethodPost || r.URL.Path != "/auth/logout" {
+			t.Errorf("got %s %s, want POST /auth/logout", r.Method, r.URL.Path)
+		}
+		if got := r.Header.Get("X-Gotify-Key"); got != token {
+			t.Errorf("X-Gotify-Key = %q, want %q", got, token)
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("reading request body: %v", err)
+		} else if len(body) != 0 {
+			t.Errorf("got body %q, want empty body", body)
+		}
+		w.WriteHeader(http.StatusOK)
+	}, Options{ClientToken: token})
+	if err := c.Logout(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !called.Load() {
+		t.Error("Logout returned success without sending a request")
+	}
+}
+
+func TestLogoutRequiresClientToken(t *testing.T) {
+	c, _ := newTest(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("Logout sent a request with only Basic auth configured")
+	}, Options{Username: "test-user", Password: "test-password"})
+	if err := c.Logout(context.Background()); err == nil {
+		t.Error("Logout without a client token should fail")
 	}
 }
 

@@ -379,6 +379,23 @@ func TestLive(t *testing.T) {
 		}
 	})
 
+	t.Run("logout deletes its own client", func(t *testing.T) {
+		tmp, err := l.admin.CreateClient(ctx, ClientParams{Name: "sdk-it-logout"})
+		check(t, err)
+		c := must(New(l.url, Options{ClientToken: tmp.Token}))
+		check(t, c.Logout(ctx))
+		clients, err := l.admin.Clients(ctx)
+		check(t, err)
+		for _, x := range clients {
+			if x.ID == tmp.ID {
+				_ = l.admin.DeleteClient(ctx, tmp.ID)
+				t.Fatalf("client %d still there after Logout", tmp.ID)
+			}
+		}
+		_, err = c.CurrentUser(ctx)
+		wantErr(t, err, ErrUnauthorized)
+	})
+
 	t.Run("elevation", func(t *testing.T) {
 		victim, err := l.client.CreateApplication(ctx, ApplicationParams{Name: "elevate-me"})
 		check(t, err)

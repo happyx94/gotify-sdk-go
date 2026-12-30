@@ -120,6 +120,7 @@ c, err := admin.CreateClient(ctx, gotify.ClientParams{Name: "my-tool"})
 | --- | --- |
 | `SendMessage` | app token, else client token or Basic auth (then `AppID` is required) |
 | delete app or client, rotate token, elevate, change password, users | Basic auth, else client token (must be elevated) |
+| `Logout` | client token only (`Options.ClientToken`) |
 | everything else that needs auth, `Stream` | client token, else Basic auth |
 | `Health`, `Version`, `Info`, public `CreateUser` sign-up | none |
 
@@ -129,7 +130,7 @@ c, err := admin.CreateClient(ctx, gotify.ClientParams{Name: "my-tool"})
 
 - Messages: send, list one page, walk all pages, delete one, per app, or all
 - Applications: list, create, update, delete, rotate token, upload and delete image, image URL
-- Clients: list, create, update (keeps the expiry when left out), delete, elevate
+- Clients: list, create, update (keeps the expiry when left out), delete, elevate, `Logout` (deletes the client behind the current token, no elevation needed)
 - Users: current user, change password, list, get, create (or public sign-up), update, delete
 - Plugins: list, enable, disable, config (YAML), display
 - Server: health, version, `/gotifyinfo`

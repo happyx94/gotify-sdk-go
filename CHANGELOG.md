@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added `Logout` to delete the Gotify client associated with the current client token.
+
 ## 0.1.0
 
 First release. Written against Gotify 3.2.0.
