@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added `Logout` to delete the Gotify client associated with the current client token.
+- Tests for the plugin calls: enable, disable, YAML config in and out, display.
 
 ## 0.1.0
 

@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -391,6 +392,77 @@ func TestRotateElevateUpload(t *testing.T) {
 	}
 	if _, err := c.UploadApplicationImage(ctx, 2, "dot.svg", strings.NewReader("x")); err == nil {
 		t.Error("svg should be refused")
+	}
+}
+
+func TestPlugins(t *testing.T) {
+	const yaml = "settings:\n  greeting: hello\n"
+	var mu sync.Mutex
+	var requests []string
+	c, _ := newTest(t, func(w http.ResponseWriter, r *http.Request) {
+		route := r.Method + " " + r.URL.Path
+		mu.Lock()
+		requests = append(requests, route)
+		mu.Unlock()
+		if got := r.Header.Get("X-Gotify-Key"); got != "Cclient" {
+			t.Errorf("%s: got client token %q", route, got)
+		}
+		switch route {
+		case "POST /plugin/3/enable", "POST /plugin/3/disable":
+			w.WriteHeader(http.StatusOK)
+		case "GET /plugin/3/config":
+			w.Header().Set("Content-Type", "application/x-yaml")
+			_, _ = io.WriteString(w, yaml)
+		case "POST /plugin/3/config":
+			if got := r.Header.Get("Content-Type"); got != "application/x-yaml" {
+				t.Errorf("config Content-Type = %q", got)
+			}
+			if body, err := io.ReadAll(r.Body); err != nil || string(body) != yaml {
+				t.Errorf("config body = %q, err = %v", body, err)
+			}
+		case "GET /plugin/3/display":
+			writeJSON(w, 200, "# hello")
+		default:
+			http.NotFound(w, r)
+		}
+	}, Options{ClientToken: "Cclient", Username: "user", Password: "pw"})
+
+	ctx := context.Background()
+	var want []string
+	for _, tc := range []struct {
+		route string
+		call  func(int64) error
+	}{
+		{"POST /plugin/3/enable", func(id int64) error { return c.EnablePlugin(ctx, id) }},
+		{"POST /plugin/3/disable", func(id int64) error { return c.DisablePlugin(ctx, id) }},
+		{"GET /plugin/3/config", func(id int64) error {
+			got, err := c.PluginConfig(ctx, id)
+			if err == nil && got != yaml {
+				t.Errorf("PluginConfig = %q, want %q", got, yaml)
+			}
+			return err
+		}},
+		{"POST /plugin/3/config", func(id int64) error { return c.UpdatePluginConfig(ctx, id, yaml) }},
+		{"GET /plugin/3/display", func(id int64) error {
+			got, err := c.PluginDisplay(ctx, id)
+			if err == nil && got != "# hello" {
+				t.Errorf("PluginDisplay = %q, want %q", got, "# hello")
+			}
+			return err
+		}},
+	} {
+		if err := tc.call(3); err != nil {
+			t.Fatalf("%s: %v", tc.route, err)
+		}
+		if err := tc.call(4); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s with missing plugin: got %v, want ErrNotFound", tc.route, err)
+		}
+		want = append(want, tc.route, strings.Replace(tc.route, "/3/", "/4/", 1))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(requests, want) {
+		t.Errorf("requests = %v, want %v", requests, want)
 	}
 }
 
