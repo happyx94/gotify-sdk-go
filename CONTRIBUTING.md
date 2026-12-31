@@ -34,3 +34,7 @@ step.
 
 Add a line for your change at the top of `CHANGELOG.md` under an `Unreleased` heading. Releases
 are tagged from `main`.
+
+## Security
+
+Please report security problems privately, as described in [SECURITY.md](SECURITY.md).
