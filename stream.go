@@ -23,6 +23,8 @@ type StreamOptions struct {
 	// MaxDelay between retries. Default 30s.
 	MaxDelay time.Duration
 	// MaxAttempts gives up after this many failed attempts in a row. 0 means never.
+	// A socket that opens but closes within 5s (or MaxDelay, if lower) counts
+	// as a failed attempt.
 	MaxAttempts int
 	// NoCatchUp turns off fetching the messages that came in while the stream
 	// was disconnected. By default, after a reconnect, the stream fetches them
@@ -45,7 +47,8 @@ type StreamOptions struct {
 	OnReconnect func(attempt int, delay time.Duration)
 }
 
-// minHealthy is how long a connection must last before the retry count resets.
+// minHealthy is how long a connection must stay open before the retry count
+// resets. It is capped at MaxDelay.
 const minHealthy = 5 * time.Second
 
 // Stream is a live stream of new messages from /stream. Read Messages until it
@@ -156,8 +159,8 @@ func (s *Stream) deliver(m Message) {
 func (s *Stream) run(ctx context.Context) {
 	failures := 0
 	for {
-		openedAt := time.Now()
-		opened, err := s.connect(ctx)
+		openedAt, err := s.connect(ctx)
+		opened := !openedAt.IsZero()
 		if ctx.Err() != nil {
 			s.stop(nil)
 			return
@@ -168,8 +171,11 @@ func (s *Stream) run(ctx context.Context) {
 			return
 		}
 		if opened {
-			// A server that accepts and drops at once still counts as failing.
-			if time.Since(openedAt) >= minHealthy {
+			// A server or proxy that accepts and drops at once still counts as
+			// failing, so the backoff grows and MaxAttempts applies. The bar is
+			// capped at MaxDelay: a socket that lasts that long can't reconnect
+			// much faster than full backoff would.
+			if time.Since(openedAt) >= min(minHealthy, s.opts.MaxDelay) {
 				failures = 0
 			}
 		}
@@ -182,7 +188,13 @@ func (s *Stream) run(ctx context.Context) {
 		}
 		failures++
 		if s.opts.MaxAttempts > 0 && failures > s.opts.MaxAttempts {
-			s.stop(fmt.Errorf("gotify: stream failed to connect %d times; giving up: %w", s.opts.MaxAttempts, err))
+			msg := fmt.Sprintf("gotify: stream could not stay connected after %d retries; giving up", s.opts.MaxAttempts)
+			if err == nil {
+				// The last socket closed cleanly; there is no cause to wrap.
+				s.stop(errors.New(msg))
+			} else {
+				s.stop(fmt.Errorf("%s: %w", msg, err))
+			}
 			return
 		}
 		base := s.opts.InitialDelay
@@ -207,18 +219,18 @@ func (s *Stream) run(ctx context.Context) {
 	}
 }
 
-// connect opens one socket and reads it until it closes. opened reports
-// whether the handshake succeeded.
-func (s *Stream) connect(ctx context.Context) (opened bool, err error) {
+// connect opens one socket and reads it until it closes. openedAt is when the
+// handshake succeeded, or zero if it never did.
+func (s *Stream) connect(ctx context.Context) (openedAt time.Time, err error) {
 	connCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	key, err := wsKey()
 	if err != nil {
-		return false, err
+		return time.Time{}, err
 	}
 	req, err := s.c.newRequest(connCtx, "GET", "/stream", nil, nil, "", AuthClient)
 	if err != nil {
-		return false, err
+		return time.Time{}, err
 	}
 	req.Header.Del("Accept")
 	req.Header.Set("Connection", "Upgrade")
@@ -227,22 +239,23 @@ func (s *Stream) connect(ctx context.Context) (opened bool, err error) {
 	req.Header.Set("Sec-WebSocket-Key", key)
 	res, err := s.c.streamHC.Do(req)
 	if err != nil {
-		return false, err
+		return time.Time{}, err
 	}
 	if res.StatusCode != http.StatusSwitchingProtocols {
 		body, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 		res.Body.Close()
-		return false, newError(res.StatusCode, "GET", "/stream", body)
+		return time.Time{}, newError(res.StatusCode, "GET", "/stream", body)
 	}
 	rwc, ok := res.Body.(io.ReadWriteCloser)
 	if !ok {
 		res.Body.Close()
-		return false, errors.New("gotify: the HTTP transport can't upgrade to a WebSocket")
+		return time.Time{}, errors.New("gotify: the HTTP transport can't upgrade to a WebSocket")
 	}
 	if !strings.EqualFold(res.Header.Get("Upgrade"), "websocket") || res.Header.Get("Sec-WebSocket-Accept") != wsAccept(key) {
 		rwc.Close()
-		return false, errors.New("gotify: bad WebSocket handshake from the server")
+		return time.Time{}, errors.New("gotify: bad WebSocket handshake from the server")
 	}
+	openedAt = time.Now()
 	ws := newWSConn(rwc)
 	defer ws.close(1000)
 
@@ -308,7 +321,7 @@ func (s *Stream) connect(ctx context.Context) (opened bool, err error) {
 			missed, err := s.c.newerThan(connCtx, from, 1000)
 			if err != nil {
 				// Reconnect and try the catch-up again rather than skip messages.
-				return true, err
+				return openedAt, err
 			}
 			for _, m := range missed {
 				s.deliver(m)
@@ -321,14 +334,14 @@ func (s *Stream) connect(ctx context.Context) (opened bool, err error) {
 			if err == io.EOF {
 				err = nil
 			}
-			return true, err
+			return openedAt, err
 		}
 		var m Message
 		if json.Unmarshal(data, &m) != nil {
 			continue
 		}
 		if ctx.Err() != nil {
-			return true, nil
+			return openedAt, nil
 		}
 		s.deliver(m)
 	}

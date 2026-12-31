@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1
+
+- The `MaxAttempts` give-up error read `giving up: %!w(<nil>)` when the last socket closed cleanly.
+  It now reads `stream could not stay connected after N retries; giving up`, the same as the
+  TypeScript client, and only wraps a cause when there is one. Code that matched the old
+  `failed to connect` text needs updating.
+- A socket's time connected is now counted from the handshake, not from the dial, so a slow
+  handshake followed by an instant drop still counts as a failed retry.
+- The 5s bar for resetting the retry count is capped at `MaxDelay`, matching the TypeScript client.
+  Before, with `MaxDelay` under 5s, sockets that stayed up longer than the backoff still used up
+  `MaxAttempts`.
+
 ## 0.2.0
 
 - Added `Logout` to delete the Gotify client associated with the current client token.

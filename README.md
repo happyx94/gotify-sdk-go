@@ -61,7 +61,9 @@ Turn this off with `NoCatchUp`.
 
 It stops for good when the context ends, on `Close`, or when the server rejects the credential (for
 example, the client was deleted). `Err` then returns an error that matches `gotify.ErrUnauthorized`
-(401) or `gotify.ErrForbidden` (403).
+(401) or `gotify.ErrForbidden` (403). With `MaxAttempts` set, it also stops after that many failed
+retries in a row. A socket that opens but closes within 5s (or `MaxDelay`, if lower) counts as a
+failed retry, so a proxy that accepts and drops the socket can't keep it reconnecting forever.
 
 The credential goes in a header (`X-Gotify-Key`, or `Authorization` for Basic auth), never in the
 URL, and `Options.Header` is sent too. So the stream works behind auth proxies like Cloudflare Access.
