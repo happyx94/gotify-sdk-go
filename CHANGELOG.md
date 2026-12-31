@@ -14,8 +14,8 @@
 
 ## 0.2.0
 
-- Added `Logout` to delete the Gotify client associated with the current client token.
-- Tests for the plugin calls: enable, disable, YAML config in and out, display.
+- Added `Logout` to delete the Gotify client associated with the current client token. Thanks @Phoenix0531-sudo (#4).
+- Tests for the plugin calls: enable, disable, YAML config in and out, display. Thanks @HohoHocCode (#3).
 
 ## 0.1.0
 
