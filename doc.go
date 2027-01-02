@@ -15,6 +15,9 @@
 //     paging.since instead, so it works on Gotify 2 and 3 and behind a proxy
 //     that serves Gotify under a subpath.
 //
+// On Gotify 3.2+ with OIDC on, apps can sign users in through the identity
+// provider: see [Client.BeginOIDCLogin] and [Client.CompleteOIDCLogin].
+//
 // Tokens are sent in the X-Gotify-Key header and Basic auth in Authorization,
 // including on the stream, never in URLs. Credentials are never sent to
 // another host: the client refuses redirects that leave the server's origin.

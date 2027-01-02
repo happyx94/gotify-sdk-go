@@ -76,3 +76,43 @@ jobs:
       - name: Gotify logs
         if: failure()
         run: docker logs gotify 2>&1 | grep -iv 'pass\|token' | tail -100
+
+  oidc:
+    name: integration / oidc
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # New job: not required until it has passed a few times.
+    continue-on-error: true
+    env:
+      GOTIFY_PLAIN_URL: http://127.0.0.1:8080
+      GOTIFY_OIDC_URL: http://127.0.0.1:8090
+      GOTIFY_OIDC_REQUIRED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - name: Start mock identity provider and two Gotify servers
+        run: |
+          for i in 1 2 3; do docker pull -q ghcr.io/navikt/mock-oauth2-server:2.1.10 && docker pull -q gotify/server:3.2.0 && break; [ "$i" = 3 ] && exit 1; sleep 15; done
+          cfg='{"interactiveLogin":false,"tokenCallbacks":[{"issuerId":"default","tokenExpiry":3600,"requestMappings":[{"requestParam":"grant_type","match":".*","claims":{"sub":"oidc-user","preferred_username":"oidc-user","aud":["gotify"]}}]}]}'
+          docker run -d --name idp --network host -e SERVER_PORT=8081 -e JSON_CONFIG="$cfg" ghcr.io/navikt/mock-oauth2-server:2.1.10
+          for i in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:8081/default/.well-known/openid-configuration && break; sleep 1; done
+          docker run -d --name plain -p 127.0.0.1:8080:80 gotify/server:3.2.0
+          docker run -d --name oidc --network host \
+            -e GOTIFY_SERVER_PORT=8090 \
+            -e GOTIFY_OIDC_ENABLED=true \
+            -e GOTIFY_OIDC_ISSUER=http://127.0.0.1:8081/default \
+            -e GOTIFY_OIDC_CLIENTID=gotify \
+            -e GOTIFY_OIDC_CLIENTSECRET=ci-only \
+            -e GOTIFY_OIDC_REDIRECTURL=http://127.0.0.1:8090/auth/oidc/callback \
+            gotify/server:3.2.0
+          for p in 8080 8090; do for i in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:$p/health && break; sleep 1; done; done
+          curl -fsS http://127.0.0.1:8090/gotifyinfo
+      - name: OIDC integration tests
+        run: go test -race -count=1 -run '^TestOIDCLive' -v .
+      - name: Logs
+        if: failure()
+        run: |
+          docker logs oidc 2>&1 | grep -iv 'pass\|token' | tail -60
+          docker logs idp 2>&1 | tail -60

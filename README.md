@@ -124,7 +124,7 @@ c, err := admin.CreateClient(ctx, gotify.ClientParams{Name: "my-tool"})
 | delete app or client, rotate token, elevate, change password, users | Basic auth, else client token (must be elevated) |
 | `Logout` | client token only (`Options.ClientToken`) |
 | everything else that needs auth, `Stream` | client token, else Basic auth |
-| `Health`, `Version`, `Info`, public `CreateUser` sign-up | none |
+| `Health`, `Version`, `Info`, public `CreateUser` sign-up, `BeginOIDCLogin`, `CompleteOIDCLogin` | none |
 
 `Do` calls any path with the credential you pick, for endpoints this package doesn't wrap.
 
@@ -136,9 +136,38 @@ c, err := admin.CreateClient(ctx, gotify.ClientParams{Name: "my-tool"})
 - Users: current user, change password, list, get, create (or public sign-up), update, delete
 - Plugins: list, enable, disable, config (YAML), display
 - Server: health, version, `/gotifyinfo`
+- OIDC login for apps (Gotify 3.2+): `BeginOIDCLogin`, `CompleteOIDCLogin`, with PKCE
 - Stream: WebSocket with reconnect, catch-up, ping and idle timeout
 
-Not covered: OIDC login and the web UI session cookie. Use a client token or Basic auth.
+Not covered: the web UI session cookie. Use a client token, Basic auth or the OIDC login below.
+
+## OIDC login for apps
+
+Gotify 3.2 added a single sign-on login for native, desktop and CLI apps when the server has OIDC on
+(`Info` reports `OIDC: true`; otherwise `BeginOIDCLogin` returns an error matching `ErrNotFound`). It
+returns a new client token for the user:
+
+```go
+// ctx and callbackURL come from your app; check each err
+g, _ := gotify.New("https://push.example.com", gotify.Options{})
+start, err := g.BeginOIDCLogin(ctx, gotify.OIDCLoginParams{
+	Name:        "my-cli",
+	RedirectURI: "http://127.0.0.1:8765/callback", // registered at the identity provider
+})
+// open start.AuthorizeURL in a browser, then read the redirect your app receives
+res, err := g.CompleteOIDCLogin(ctx, gotify.OIDCCompleteParams{
+	CallbackURL:  callbackURL, // or Code: the code query value
+	State:        start.State,
+	CodeVerifier: start.CodeVerifier,
+})
+me, _ := gotify.New("https://push.example.com", gotify.Options{ClientToken: res.Token})
+```
+
+The PKCE verifier (RFC 7636, S256) is made for you; pass `CodeVerifier` to use your own, and
+`NewPKCE` and `PKCEChallenge` are exported. With `CallbackURL`, the redirect's state is checked
+before anything else is read: a mismatch, or an error from the identity provider, returns an
+`*OIDCCallbackError` and nothing is sent to Gotify. Each state works once. The server creates the
+client elevated for a short time.
 
 ## Errors
 

@@ -70,3 +70,23 @@ func ExampleClient_EachMessage() {
 		log.Println(err)
 	}
 }
+
+func ExampleClient_BeginOIDCLogin() {
+	g, _ := gotify.New("https://push.example.com", gotify.Options{})
+	ctx := context.Background()
+	start, err := g.BeginOIDCLogin(ctx, gotify.OIDCLoginParams{Name: "my-cli", RedirectURI: "http://127.0.0.1:8765/callback"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("open", start.AuthorizeURL)
+	callbackURL := "http://127.0.0.1:8765/callback?code=...&state=..." // what the browser was sent back to
+	res, err := g.CompleteOIDCLogin(ctx, gotify.OIDCCompleteParams{CallbackURL: callbackURL, State: start.State, CodeVerifier: start.CodeVerifier})
+	var ce *gotify.OIDCCallbackError
+	if errors.As(err, &ce) {
+		log.Fatal("login refused: ", ce)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("signed in as", res.User.Name)
+}
