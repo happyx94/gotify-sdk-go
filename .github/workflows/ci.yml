@@ -81,8 +81,6 @@ jobs:
     name: integration / oidc
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # New job: not required until it has passed a few times.
-    continue-on-error: true
     env:
       GOTIFY_PLAIN_URL: http://127.0.0.1:8080
       GOTIFY_OIDC_URL: http://127.0.0.1:8090
